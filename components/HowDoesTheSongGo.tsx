@@ -1,9 +1,10 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import AudioPlayer from './AudioPlayer';
 import GameShell from './GameShell';
 import { fetchTuningChallenge } from '../services/archiveService';
 import { TuningChallenge } from '../types';
 import { GD_SONGS } from '../constants';
+import { shuffle } from '../utils';
 
 interface Props {
   onBack: () => void;
@@ -11,8 +12,9 @@ interface Props {
 
 const normalizeForMatch = (s: string): string => {
   let n = s.toLowerCase();
-  n = n.replace(/in['']/g, 'ing');
-  n = n.replace(/[''""]/g, '');
+  n = n.replace(/[‘’‛]/g, "'"); // smart apostrophes → straight (iOS keyboards)
+  n = n.replace(/in'/g, 'ing');                // truckin' → trucking
+  n = n.replace(/['"“”]/g, '');      // drop remaining quotes
   n = n.replace(/[>!?,.;:()\[\]\/\-]/g, ' ');
   n = n.replace(/\s+/g, ' ').trim();
   n = n.replace(/\bst\b/g, 'saint');
@@ -20,12 +22,22 @@ const normalizeForMatch = (s: string): string => {
   return n;
 };
 
-// Build 5 choices: the correct answer + 4 random others, shuffled.
+// Bidirectional fuzzy match: exact normalized equality, or one title containing
+// the other (min 3 chars on the shorter side). Used both to judge guesses and
+// to screen hint decoys, so no decoy can also be a winning answer.
+const fuzzyMatch = (a: string, b: string): boolean => {
+  const na = normalizeForMatch(a);
+  const nb = normalizeForMatch(b);
+  if (na.length < 2 || nb.length < 2) return false;
+  if (na === nb) return true;
+  const [shorter, longer] = na.length <= nb.length ? [na, nb] : [nb, na];
+  return shorter.length >= 3 && longer.includes(shorter);
+};
+
+// Build 5 choices: the correct answer + 4 random decoys, shuffled.
 const buildHintChoices = (correctTitle: string): string[] => {
-  const normalizedCorrect = normalizeForMatch(correctTitle);
-  const pool = GD_SONGS.filter(s => normalizeForMatch(s) !== normalizedCorrect);
-  const shuffled = [...pool].sort(() => Math.random() - 0.5);
-  return [correctTitle, ...shuffled.slice(0, 4)].sort(() => Math.random() - 0.5);
+  const decoys = GD_SONGS.filter(s => !fuzzyMatch(s, correctTitle));
+  return shuffle([correctTitle, ...shuffle(decoys).slice(0, 4)]);
 };
 
 const HowDoesTheSongGo: React.FC<Props> = ({ onBack }) => {
@@ -39,10 +51,15 @@ const HowDoesTheSongGo: React.FC<Props> = ({ onBack }) => {
   const [hintMode, setHintMode] = useState(false);
   const [hintChoices, setHintChoices] = useState<string[]>([]);
 
+  // Tracks the latest load request; stale responses (StrictMode double-mount,
+  // rapid Skip clicks) check this and discard themselves.
+  const loadSeq = useRef(0);
+
   // Start loading immediately on mount
   useEffect(() => { loadNewChallenge(); }, []);
 
   const loadNewChallenge = async () => {
+    const seq = ++loadSeq.current;
     setIsPlaying(false);
     setStatus('loading');
     setGuess('');
@@ -50,9 +67,11 @@ const HowDoesTheSongGo: React.FC<Props> = ({ onBack }) => {
     setHintChoices([]);
     try {
       const data = await fetchTuningChallenge();
+      if (seq !== loadSeq.current) return;
       setChallenge(data);
       setStatus('playing');
     } catch (err) {
+      if (seq !== loadSeq.current) return;
       console.error(err);
       setStatus('error');
     }
@@ -62,21 +81,7 @@ const HowDoesTheSongGo: React.FC<Props> = ({ onBack }) => {
   const evaluateGuess = (guessText: string) => {
     if (!challenge) return;
 
-    const normalizedGuess = normalizeForMatch(guessText);
-    const normalizedAnswer = normalizeForMatch(challenge.correctSongTitle);
-
-    let isMatch = false;
-    if (normalizedGuess.length >= 2 && normalizedAnswer.length >= 2) {
-      if (normalizedGuess === normalizedAnswer) {
-        isMatch = true;
-      } else {
-        const [shorter, longer] = normalizedGuess.length <= normalizedAnswer.length
-          ? [normalizedGuess, normalizedAnswer]
-          : [normalizedAnswer, normalizedGuess];
-        isMatch = shorter.length >= 3 && longer.includes(shorter);
-      }
-    }
-
+    const isMatch = fuzzyMatch(guessText, challenge.correctSongTitle);
     setIsCorrect(isMatch);
     if (isMatch) {
       setStreak(s => s + 1);
@@ -101,7 +106,7 @@ const HowDoesTheSongGo: React.FC<Props> = ({ onBack }) => {
     evaluateGuess(song);
   };
 
-  const handleTogglePlay = () => setIsPlaying(!isPlaying);
+  const handleTogglePlay = useCallback(() => setIsPlaying(p => !p), []);
 
   const headerStats = (
     <div className="flex flex-col items-center leading-none">

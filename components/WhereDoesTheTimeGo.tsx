@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { ExternalLink } from 'lucide-react';
 import AudioPlayer from './AudioPlayer';
 import YearSelector from './YearSelector';
@@ -112,17 +112,24 @@ const WhereDoesTheTimeGo: React.FC<Props> = ({ onBack }) => {
     }
   }, [gameState.round]);
 
+  // Tracks the latest load request; stale responses (StrictMode double-mount,
+  // rapid clicks) check this and discard themselves.
+  const loadSeq = useRef(0);
+
   const loadNextTrack = async () => {
+    const seq = ++loadSeq.current;
     setIsPlaying(false);
     setSelectedYear(1980);
     try {
       const song = await fetchRandomTrack();
+      if (seq !== loadSeq.current) return;
       setGameState(prev => ({
         ...prev,
         currentSong: song,
         status: 'playing'
       }));
     } catch (error) {
+      if (seq !== loadSeq.current) return;
       console.error(error);
       setGameState(prev => ({ ...prev, status: 'error' }));
     }

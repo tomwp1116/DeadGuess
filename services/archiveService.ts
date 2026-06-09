@@ -1,5 +1,6 @@
 import { CURATED_SHOWS, DEAD_YEARS } from '../constants';
 import { ArchiveSong, TuningChallenge } from '../types';
+import { shuffle } from '../utils';
 
 interface ArchiveFile {
   name: string;
@@ -58,6 +59,17 @@ const cleanSongTitle = (filename: string, title?: string): string => {
 // wasted round-trips; refreshing the page is the way to bust them.
 const yearSearchCache = new Map<number, SearchDoc[]>();
 const tuningPageCache = new Map<number, SearchDoc[]>();
+
+// Shows already served this session, so consecutive rounds don't repeat.
+// Capped so a long session can eventually revisit old shows rather than starve.
+const recentlyPlayed = new Set<string>();
+const markPlayed = (identifier: string) => {
+  recentlyPlayed.add(identifier);
+  if (recentlyPlayed.size > 100) {
+    const oldest = recentlyPlayed.values().next().value;
+    if (oldest !== undefined) recentlyPlayed.delete(oldest);
+  }
+};
 
 const searchForShowsInYear = async (year: number): Promise<SearchDoc[]> => {
   const cached = yearSearchCache.get(year);
@@ -207,12 +219,15 @@ const findTuningInShow = async (identifier: string, year: number, fallbackVenue?
          const nextName = (nextFile.name || '').toLowerCase();
          const nextTitle = (nextFile.title || '').toLowerCase();
          
-         // Ensure next track is not just more tuning/banter/crowd
+         // Ensure next track is not just more tuning/banter/crowd, and not
+         // Drums/Space — those aren't guessable "songs" for this game.
          const isNextNotSong = nextName.includes('tuning') || nextTitle.includes('tuning') ||
                                nextName.includes('chat') || nextTitle.includes('chat') ||
                                nextName.includes('banter') || nextTitle.includes('banter') ||
                                nextName.includes('crowd') || nextTitle.includes('crowd') ||
                                nextName.includes('take a step back') ||
+                               nextName.includes('drums') || nextTitle.includes('drums') ||
+                               nextName.includes('space') || nextTitle.includes('space') ||
                                nextName.includes('intro') || nextTitle.includes('intro');
 
          if (!isNextNotSong) {
@@ -264,9 +279,11 @@ export const fetchTuningChallenge = async (): Promise<TuningChallenge> => {
       
       if (!shows || shows.length === 0) continue;
 
-      const shuffled = shows.sort(() => 0.5 - Math.random());
-      
+      const shuffled = shuffle(shows);
+
       for (const show of shuffled.slice(0, SHOWS_PER_BATCH)) {
+        if (recentlyPlayed.has(show.identifier)) continue;
+
         let yearVal = 0;
         if (show.year) {
           yearVal = typeof show.year === 'number' ? show.year : parseInt(show.year, 10);
@@ -277,7 +294,10 @@ export const fetchTuningChallenge = async (): Promise<TuningChallenge> => {
         if (!yearVal) continue;
 
         const result = await findTuningInShow(show.identifier, yearVal, show.venue, show.date);
-        if (result) return result;
+        if (result) {
+          markPlayed(show.identifier);
+          return result;
+        }
       }
     } catch (e) {
       console.warn(`Attempt ${attempt + 1} failed in tuning search logic. Retrying...`);
@@ -286,8 +306,8 @@ export const fetchTuningChallenge = async (): Promise<TuningChallenge> => {
 
   // Fallback Strategy: Curated List
   console.log("Falling back to curated list for tuning challenge...");
-  const shuffledCurated = [...CURATED_SHOWS].sort(() => 0.5 - Math.random());
-  
+  const shuffledCurated = shuffle(CURATED_SHOWS);
+
   for (const show of shuffledCurated.slice(0, 30)) {
     const result = await findTuningInShow(show.identifier, show.year, show.venue, show.date);
     if (result) return result;
@@ -340,8 +360,13 @@ export const fetchRandomTrack = async (): Promise<ArchiveSong> => {
         }
       }
 
-      const candidateShows = Array.from(uniqueShowsByDate.values());
-      if (candidateShows.length === 0) continue;
+      const allCandidates = Array.from(uniqueShowsByDate.values());
+      if (allCandidates.length === 0) continue;
+
+      // Prefer shows we haven't served this session; if every candidate has
+      // been played already, allow repeats rather than failing the round.
+      const fresh = allCandidates.filter(s => !recentlyPlayed.has(s.identifier));
+      const candidateShows = fresh.length > 0 ? fresh : allCandidates;
 
       const randomShowIndex = Math.floor(Math.random() * candidateShows.length);
       const showDoc = candidateShows[randomShowIndex];
@@ -351,6 +376,7 @@ export const fetchRandomTrack = async (): Promise<ArchiveSong> => {
         date: showDoc.date
       });
 
+      markPlayed(showDoc.identifier);
       return song;
 
     } catch (error) {
@@ -358,7 +384,7 @@ export const fetchRandomTrack = async (): Promise<ArchiveSong> => {
     }
   }
 
-  const shuffledFallbacks = [...CURATED_SHOWS].sort(() => 0.5 - Math.random());
+  const shuffledFallbacks = shuffle(CURATED_SHOWS);
   for (const fallbackShow of shuffledFallbacks) {
     try {
       return await fetchTrackForIdentifier(fallbackShow.identifier, fallbackShow.year, fallbackShow);

@@ -90,6 +90,7 @@ const YearSelector: React.FC<YearSelectorProps> = ({
           value={selectedYear}
           onChange={handleRangeChange}
           disabled={disabled}
+          aria-label="Guess the year"
           className={`
             absolute top-1/2 left-0 w-full h-10 -translate-y-1/2 opacity-0 z-30 cursor-pointer
             ${disabled ? 'cursor-default' : ''}

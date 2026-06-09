@@ -1,3 +1,10 @@
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
+
+/* Slow rotation for the audio player's tie-dye glow.
+   Named dial-spin to avoid colliding with Tailwind's built-in spin. */
+@keyframes dial-spin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}

@@ -161,7 +161,7 @@ const AudioPlayer: React.FC<AudioPlayerProps> = ({
           className={`absolute inset-[-6px] rounded-full blur-xl z-0 transition-opacity duration-1000 ${isPlaying ? 'opacity-30' : 'opacity-0'}`}
           style={{
             background: gradientBg || 'transparent',
-            animation: 'spin 60s linear infinite',
+            animation: 'dial-spin 60s linear infinite',
           }}
         />
 
@@ -205,13 +205,15 @@ const AudioPlayer: React.FC<AudioPlayerProps> = ({
                 style={{ pointerEvents: 'none' }}
               />
 
-              {/* Wide transparent hit ring — the actual drag target */}
+              {/* Wide transparent hit ring — the actual drag target.
+                  touch-action: none stops the page from scrolling while
+                  a finger drags around the ring on mobile. */}
               <circle
                 cx="50" cy="50" r="49"
                 fill="none"
                 stroke="transparent"
                 strokeWidth="16"
-                style={{ cursor: 'grab' }}
+                style={{ cursor: 'grab', touchAction: 'none' }}
                 onPointerDown={handleRingPointerDown}
                 onPointerMove={handleRingPointerMove}
                 onPointerUp={handleRingPointerUp}
@@ -255,12 +257,6 @@ const AudioPlayer: React.FC<AudioPlayerProps> = ({
         )}
       </div>
 
-      <style>{`
-        @keyframes spin {
-          from { transform: rotate(0deg); }
-          to { transform: rotate(360deg); }
-        }
-      `}</style>
     </div>
   );
 };
